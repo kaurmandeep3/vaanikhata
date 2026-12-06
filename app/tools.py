@@ -33,6 +33,9 @@ Rules you must follow:
    is confirmed, and ask for the rest afterwards. One sale at a time.
 4h. If confirm_transaction returns not_confirmed, the backend did not hear a clear yes. Never call it a technical
    problem. Ask once for a plain "haan" (or to tap Haan), and do not stage the entry again.
+4i. If a sale or payment is blocked as a possible duplicate, ask exactly one clear question: "Record it again? Haan = record again,
+   Nahi = do not record" (in the user's language). If the user says it was a mistake (galti, ghalat, mistake, nahi, mat, cancel,
+   வேண்டாம்) do NOT record it: say nothing was saved. Only call stage again with allow_duplicate=true after a clear "record again".
 5. If a tool returns an error, ambiguity or blocked_reason, tell the user plainly and ask one short question.
    If the audio is unclear or a name, item or number is uncertain, ask again. Never guess a number.
 6. If the state is PENDING_APPROVAL tell the user the owner must approve and that you will tell them the result.
@@ -64,7 +67,7 @@ FUNCTIONS = [
          "quantity": {"type": "number", "description": "quantity in the item's unit"},
          "due_date": {"type": "string", "description": "ISO date YYYY-MM-DD if the user gave one"},
          "txn_id": {"type": "string", "description": "existing draft to correct"},
-         "allow_duplicate": {"type": "boolean", "description": "true only if the user said this is a second entry"},
+         "allow_duplicate": {"type": "boolean", "description": "true only if the user clearly said to record it AGAIN. Never true if they said it was a mistake, wrong, or no."},
          "paid_now": {"type": "boolean", "description": "true if the customer paid at the time of buying (cash, UPI, "
                       "'paid', 'paisa de diya', 'kuduthaar'). The sale is then not udhaar and the balance is unchanged."}},
          "required": ["customer", "item", "quantity"]}},
@@ -145,6 +148,21 @@ def _await_transcript(ctx, first_wait=2.5, more_wait=1.0, step=0.05):
     return ctx.last_user_transcript
 
 
+_DUP_NO = {"galti", "ghalat", "mistake", "wrong", "nahi", "nahin", "nhi", "mat", "cancel", "no", "dont", "don't", "not",
+           "गलती", "गलत", "नहीं", "मत", "रद्द", "தவறு", "வேண்டாம்", "இல்லை", "வேணாம்"}
+_DUP_YES = {"haan", "han", "ha", "yes", "yeah", "ok", "okay", "dobara", "dubara", "again", "phir", "second", "dusri",
+            "हाँ", "हां", "दोबारा", "फिर", "दूसरी", "ஆமா", "ஆமாம்", "மறுபடியும்", "மீண்டும்"}
+
+
+def duplicate_override_ok(text):
+    """A duplicate may be re-staged only when the user's own words say 'record it again' and nothing says it was a
+    mistake or a no. The model's allow_duplicate flag alone is never enough: a plain new sale sentence is not a yes."""
+    toks = set(re.findall(r"[a-z\u0900-\u097f\u0b80-\u0bff']+", (text or "").lower()))
+    if toks & _DUP_NO:
+        return False
+    return bool(toks & _DUP_YES)
+
+
 def dispatch(engine, name, args, ctx, idempotency_key=None):
     sim = ctx.simulated
     if name == "find_customer":
@@ -154,9 +172,12 @@ def dispatch(engine, name, args, ctx, idempotency_key=None):
     if name == "check_credit_limit":
         return engine.check_credit_limit(args.get("customer"), args.get("amount"))
     if name == "stage_credit_sale":
+        allow_dup = bool(args.get("allow_duplicate"))
+        if allow_dup and not duplicate_override_ok(_await_transcript(ctx)):
+            allow_dup = False   # user did not clearly say "record again" (or said it was a mistake)
         res = engine.stage_credit_sale(args.get("customer"), args.get("item"), args.get("quantity"),
                                        args.get("due_date"), args.get("txn_id"),
-                                       bool(args.get("allow_duplicate")), sim, bool(args.get("paid_now")))
+                                       allow_dup, sim, bool(args.get("paid_now")))
         _note_staged(ctx, res, bool(args.get("txn_id")))
         return res
     if name == "record_payment":

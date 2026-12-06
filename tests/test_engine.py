@@ -228,3 +228,31 @@ def test_tap_gate_opens_only_when_screen_reports_display(e):
     assert e.confirm_tap(r["txn_id"], r2["version"])["error"] == "not_read_back"
     assert e.mark_readback(r["txn_id"], r2["version"])["ok"] is True
     assert e.confirm_tap(r["txn_id"], r2["version"])["state"] == "COMMITTED"
+
+
+def test_duplicate_override_needs_clear_record_again():
+    from app.tools import duplicate_override_ok
+    assert duplicate_override_ok("Haan, dobara likho")
+    assert duplicate_override_ok("हाँ दोबारा")
+    assert not duplicate_override_ok("Haan, yeh galti se dusri entry hai")
+    assert not duplicate_override_ok("nahi, mat likho")
+    assert not duplicate_override_ok("இல்லை வேண்டாம்")
+    assert not duplicate_override_ok("")
+
+
+def test_duplicate_override_rejects_plain_sale_sentence_and_substrings():
+    from app.tools import duplicate_override_ok
+    assert not duplicate_override_ok("Sunita ji ko 1 L tel udhaar.")
+    assert not duplicate_override_ok("Kya ye duplicate hai?")
+    assert not duplicate_override_ok("book")           # 'ok' inside a word is not a yes
+    assert duplicate_override_ok("ok")
+
+
+def test_model_cannot_force_duplicate_with_flag(e):
+    ctx = Session()
+    a = e.stage_credit_sale("Sunita Sharma", "tel", 1)
+    e.confirm(a["txn_id"], a["version"], "haan", "kd1")
+    ctx.last_user_transcript = "Sunita ji ko 1 L tel udhaar."          # plain sale sentence, not "record again"
+    r = dispatch(e, "stage_credit_sale", {"customer": "Sunita Sharma", "item": "tel", "quantity": 1,
+                                          "allow_duplicate": True}, ctx)
+    assert r["flags"]["duplicate"] and r["state"] == "DRAFT"

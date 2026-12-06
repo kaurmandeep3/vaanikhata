@@ -3,10 +3,12 @@
 Voice-first ledger and stock agent for kirana shops. The backend, not the model, owns validation, confirmation,
 approval and commit.
 
+![tests](https://github.com/kaurmandeep3/vaanikhata/actions/workflows/tests.yml/badge.svg) MIT licensed (see LICENSE).
+
 ## Run locally
     python3 -m venv .venv && source .venv/bin/activate
     pip install -r requirements.txt
-    python -m pytest -q                       # 74 tests, no network needed
+    python -m pytest -q                       # 77 tests, no network needed
     export VAANIKHATA_OWNER_PIN=<choose a PIN>   # no built-in default. If unset, a random PIN is printed in the terminal.
                                              # VAANIKHATA_LOCAL_DEMO=1 explicitly allows 1234 on your own machine only.
     python -m uvicorn app.main:app --port 8000   # run from this folder; data is kept in ./vaanikhata.db

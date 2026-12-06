@@ -103,6 +103,15 @@ def percentile(values, p):
     return v[k]
 
 
+def _short_block(msg):
+    """The dashboard timeline gets a short human reason; the long instruction to the agent stays in blocked_reason."""
+    if msg.startswith("Same entry"):
+        return "Possible duplicate of a recent entry; user asked whether to record it again"
+    if msg.startswith("This same payment"):
+        return "Possible duplicate payment; not saved again"
+    return msg
+
+
 def today_ist():
     """Shop's calendar day (India), not the server's UTC day."""
     return datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
@@ -318,12 +327,13 @@ class Engine:
         if flags["out_of_stock"]:
             blocked = f"Only {itm['stock']:g} {itm['unit']} in stock."
         elif flags["duplicate"]:
-            blocked = "Same entry was made moments ago. Ask the user if it is really a second entry."
+            blocked = ("Same entry was made moments ago. Ask ONE unambiguous question in the user's language: do they want to record it AGAIN? "
+                       "Say that 'haan' means record it again and 'nahi' means do not record. Do not ask 'is this a second entry'.")
         state = "DRAFT" if blocked else "VALIDATED"
         self.db.execute("UPDATE transactions SET flags=?, requires_approval=?, state=?, updated_at=? WHERE id=?",
                         (json.dumps(flags), int(requires_approval), state, time.time(), txn_id))
         self._log(txn_id, "backend", "validated" if not blocked else "blocked",
-                  blocked or ("needs owner approval" if requires_approval else "rules passed"), sim)
+                  (_short_block(blocked) if blocked else ("needs owner approval" if requires_approval else "rules passed")), sim)
         # Spoken form only (weekday, day, month name). A numeric date such as 2026-12-13 gets read out as "26/12/13".
         due_phrase = datetime.fromisoformat(t["due_date"]).strftime("%A, %d %B").replace(" 0", " ")
         if cash:
@@ -391,11 +401,13 @@ class Engine:
         if flags["exceeds_balance"]:
             blocked = f"{cust['name']} owes only ₹{cust['balance']:g}."
         elif flags["duplicate"]:
-            blocked = "Same payment was recorded moments ago. Ask the user if it is really a second payment."
+            blocked = ("This same payment was recorded moments ago, so it was not saved again. Tell the user it looks like a duplicate "
+                       "and nothing new was saved. Do not ask them to confirm it again.")
         state = "DRAFT" if blocked else "VALIDATED"
         self.db.execute("UPDATE transactions SET flags=?, requires_approval=0, state=?, updated_at=? WHERE id=?",
                         (json.dumps(flags), state, time.time(), txn_id))
-        self._log(txn_id, "backend", "validated" if not blocked else "blocked", blocked or "rules passed", t["simulated"])
+        self._log(txn_id, "backend", "validated" if not blocked else "blocked",
+                  _short_block(blocked) if blocked else "rules passed", t["simulated"])
         after = round(cust["balance"] - t["amount"], 2)
         out = {"ok": True, "kind": "PAYMENT", "txn_id": txn_id, "version": t["version"], "state": state,
                "flags": flags, "requires_approval": False, "customer": cust["name"], "amount": t["amount"],
