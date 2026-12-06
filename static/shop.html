@@ -1,0 +1,75 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VaaniKhata shop screen</title><link rel="stylesheet" href="/static/common.css">
+<style>
+main{max-width:520px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+#talk{width:130px;height:130px;border-radius:50%;font-size:16px;display:block;margin:10px auto;user-select:none;touch-action:none}
+#talk.live{background:var(--red)}.bub{padding:8px 10px;border-radius:10px;margin:6px 0;font-size:14px}
+.u{background:var(--tint)}.a{background:#fff;border:1px solid var(--line)}
+#readback{display:none;border:2px solid var(--blue)}#log{font-size:12px;color:var(--muted);max-height:160px;overflow:auto}
+</style></head><body>
+<header><h1>VaaniKhata · Shop screen</h1><div><a href="/dashboard">Owner dashboard</a></div></header>
+<main>
+<div class="row"><label>Language <select id="lang"><option value="hi">Hindi / Hinglish</option><option value="ta">Tamil / Tanglish</option><option value="mixed">Mixed</option></select></label>
+<label>Noise <select id="noise"><option>quiet</option><option>shop</option><option>street</option><option>market</option></select></label>
+<label>Scenario <select id="scn"><option value="">–</option><option>Normal</option><option>Noisy</option><option>Correction</option><option>Tamil</option><option>Over limit</option><option>Unclear name</option><option>Payment</option></select></label>
+<label>Test # <input id="testno" type="number" min="1" style="width:64px"></label></div>
+<div class="card"><button id="talk">Hold to speak</button>
+<div class="muted" style="text-align:center">Audio is sent only while you hold the button. <span id="lat"></span></div>
+<div id="status" class="muted" style="text-align:center;margin-top:6px"></div></div>
+<div class="card" id="readback" style="margin-top:12px"><h2>Read-back</h2><div id="rbtext"></div><div class="row" style="margin-top:10px"><button class="green" id="yes">Haan</button><button class="ghost" id="chg">Badlo</button></div></div>
+<div class="card" style="margin-top:12px"><h2>Conversation</h2><div id="chat"></div></div>
+<div class="card" id="democard" style="margin-top:12px;display:none"><h2>Simulated demo (no voice, no latency data)</h2>
+<div class="row"><input id="demopin" type="password" placeholder="Owner PIN (demo only)" autocomplete="off" style="padding:6px 8px;border-radius:8px;border:1px solid #cfd5e3"></div>
+<div class="row"><button class="ghost" data-s="correction">Correction</button><button class="ghost" data-s="over_limit">Over limit</button><button class="ghost" data-s="tamil">Tamil customer</button><button class="ghost" data-s="unclear">Unclear name</button><button class="ghost" data-s="payment">Payment received</button><button class="ghost" data-s="no_fake_yes">Fake yes blocked</button><button class="ghost" data-s="commit_failure">Failure + retry</button></div>
+<div class="muted">Runs scripted tool calls through the real engine, marked SIM on the dashboard. Open the dashboard to approve the over-limit entry.</div><div id="log"></div></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);let playing=[],pressed=false,starting=false,ws,actx,stream,node,playCtx,nextT=0,cur=null,agentBub=null;
+function chat(cls,txt){const d=document.createElement('div');d.className='bub '+cls;d.textContent=txt;$('chat').appendChild(d);return d}
+function showRB(r){cur=r;$('rbtext').textContent=r.readback;$('readback').style.display='block';
+ // tell the backend the card is on screen: only then does the Haan tap count
+ if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:'readback_shown',txn_id:r.txn_id,version:r.version}));
+ else fetch('/api/readback_shown/'+r.txn_id,{method:'POST',headers:{'Content-Type':'application/json','X-Owner-Pin':($('demopin')||{}).value||''},body:JSON.stringify({version:r.version})})}
+async function openWS(){return new Promise((res,rej)=>{const p=location.protocol==='https:'?'wss':'ws';
+ ws=new WebSocket(`${p}://${location.host}/ws/voice?lang=${$('lang').value}&noise=${$('noise').value}`);ws.binaryType='arraybuffer';
+ ws.onopen=()=>res();ws.onerror=()=>rej();ws.onclose=()=>{ws=null;$('status').textContent='Disconnected'};
+ ws.onmessage=ev=>{if(typeof ev.data!=='string'){play(ev.data);return}const m=JSON.parse(ev.data);
+  if(m.type==='error'){$('status').textContent=m.text}
+  if(m.type==='user_text'){if(!window.ub){window.ub=chat('u','');agentBub=null}window.ub.textContent+=m.text}
+  if(m.type==='agent_text'){window.ub=null;if(!agentBub)agentBub=chat('a','');agentBub.textContent+=m.text}
+  if(m.type==='interrupted'){stopPlayback();agentBub=null}
+  if(m.type==='info'){$('status').textContent=m.text}
+  if(m.type==='turn_end'){agentBub=null;window.ub=null;$('status').textContent='Ready'}
+  if(m.type==='latency')$('lat').textContent='First audio: '+m.first_audio_s+' s';
+  if(m.type==='tool'&&(m.name==='stage_credit_sale'||m.name==='record_payment')&&m.result.ok&&m.result.state==='VALIDATED')showRB(m.result);
+  if(m.type==='tool'&&(m.name==='confirm_transaction'||m.name==='confirm_tap')&&m.result.state){$('readback').style.display='none'}
+ }})}
+function play(buf){playCtx=playCtx||new AudioContext({sampleRate:24000});const i=new Int16Array(buf),f=new Float32Array(i.length);
+ for(let k=0;k<i.length;k++)f[k]=i[k]/32768;const b=playCtx.createBuffer(1,f.length,24000);b.copyToChannel(f,0);
+ const s=playCtx.createBufferSource();s.buffer=b;s.connect(playCtx.destination);nextT=Math.max(nextT,playCtx.currentTime);s.start(nextT);nextT+=b.duration;playing.push(s);s.onended=()=>{playing=playing.filter(x=>x!==s)}}
+function stopPlayback(){playing.forEach(x=>{try{x.stop()}catch(e){}});playing=[];nextT=0}
+async function startTalk(){if(node||starting)return;starting=true;pressed=true;try{await startTalk2()}finally{starting=false;if(!pressed)stopTalk()}}
+async function startTalk2(){if(!ws)await openWS().catch(()=>{$('status').textContent='Cannot connect';});if(!ws)return;
+ stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,channelCount:1}});
+ actx=new AudioContext({sampleRate:16000});const src=actx.createMediaStreamSource(stream);
+ await actx.audioWorklet.addModule(URL.createObjectURL(new Blob([`class P extends AudioWorkletProcessor{process(i){const c=i[0][0];if(c){const o=new Int16Array(c.length);for(let k=0;k<c.length;k++){o[k]=Math.max(-1,Math.min(1,c[k]))*32767}this.port.postMessage(o.buffer,[o.buffer])}return true}}registerProcessor('p',P)`],{type:'application/javascript'})));
+ node=new AudioWorkletNode(actx,'p');node.port.onmessage=e=>{if(ws&&ws.readyState===1)ws.send(e.data)};src.connect(node);
+ stopPlayback();ws.send(JSON.stringify({type:'meta',noise:$('noise').value,scenario:$('scn').value,test_no:$('testno').value}));ws.send(JSON.stringify({type:'ptt_start'}));window.ub=null;agentBub=null;$('talk').classList.add('live');$('status').textContent='Listening…'}
+function stopTalk(){pressed=false;if(!node)return;ws&&ws.send(JSON.stringify({type:'ptt_end'}));node.disconnect();stream.getTracks().forEach(t=>t.stop());actx.close();node=null;$('talk').classList.remove('live');$('status').textContent='Thinking…'}
+$('lang').onchange=$('noise').onchange=()=>{if(ws){ws.onclose=null;ws.close();ws=null}$('status').textContent='Ready ('+$('lang').value+', '+$('noise').value+')';agentBub=null;window.ub=null};
+const UI={hi:{talk:'Bolne ke liye dabaiye',yes:'Haan',chg:'Badlo',hint:'Say the correction, for example “nahi, teen kilo”.'},
+ ta:{talk:'பேச அழுத்திப் பிடிக்கவும்',yes:'ஆமாம்',chg:'மாற்று',hint:'திருத்தத்தைச் சொல்லுங்கள், எ.கா. “illai, moonu kilo”.'},
+ mixed:{talk:'Hold to speak',yes:'Haan',chg:'Badlo',hint:'Say the correction, for example “nahi, teen kilo”.'}};
+function applyLang(){const u=UI[$('lang').value]||UI.mixed;$('talk').textContent=u.talk;$('yes').textContent=u.yes;$('chg').textContent=u.chg}
+$('lang').addEventListener('change',applyLang);applyLang();
+fetch('/api/mode').then(r=>r.json()).then(m=>{if(m.demo)$('democard').style.display='block'}).catch(()=>{});
+const tb=$('talk');['mousedown','touchstart'].forEach(e=>tb.addEventListener(e,ev=>{ev.preventDefault();startTalk()}));
+['mouseup','mouseleave','touchend','touchcancel'].forEach(e=>tb.addEventListener(e,stopTalk));
+['mouseup','touchend','blur'].forEach(e=>window.addEventListener(e,stopTalk));
+$('yes').onclick=async()=>{if(ws&&ws.readyState===1)ws.send(JSON.stringify({type:'confirm_tap',txn_id:cur.txn_id,version:cur.version}));
+ else{const r=await (await fetch(`/api/confirm/${cur.txn_id}`,{method:'POST',headers:{'Content-Type':'application/json','X-Owner-Pin':($('demopin')||{}).value||''},body:JSON.stringify({version:cur.version})})).json();chat('a',r.state||r.error)}$('readback').style.display='none'};
+$('chg').onclick=()=>{$('readback').style.display='none';chat('a',(UI[$('lang').value]||UI.mixed).hint)};
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=async()=>{const r=await (await fetch('/api/demo/'+b.dataset.s,{method:'POST',headers:{'X-Owner-Pin':$('demopin').value}})).json();
+ $('log').innerHTML=r.steps.map(s=>`<div><b>${s.tool}</b> → ${s.result.error||s.result.state||JSON.stringify(s.result)} ${s.result.blocked_reason?'· BLOCKED: '+s.result.blocked_reason+' (reset demo data or wait 2 minutes to repeat)':(s.result.readback?'· '+s.result.readback:'')}</div>`).join('');
+ const last=[...r.steps].reverse().find(s=>s.tool==='stage_credit_sale');$('readback').style.display='none';if(last&&last.result.state==='VALIDATED'&&!r.steps.some(s=>s.tool==='confirm_transaction'&&s.result.state))showRB(last.result)});
+</script></body></html>

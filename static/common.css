@@ -1,0 +1,15 @@
+:root{--navy:#12246b;--blue:#1a57d6;--ink:#0f1016;--muted:#5b6070;--tint:#eef2fa;--red:#9b1c31;--redt:#fbecee;--green:#1e7f4f;--greent:#e7f4ec;--line:#c9d3e8}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);background:#f6f8fc}
+header{background:var(--navy);color:#fff;padding:12px 20px;display:flex;gap:16px;align-items:center;justify-content:space-between}
+header h1{font-size:18px;margin:0}header a{color:#cfe0ff;font-size:14px;margin-right:14px}
+main{padding:16px 20px;max-width:1200px;margin:0 auto}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h2{font-size:14px;margin:0 0 10px;color:var(--navy)}
+button{font:inherit;border:0;border-radius:8px;padding:8px 14px;cursor:pointer;background:var(--blue);color:#fff}
+button.ghost{background:#dde3ee;color:var(--ink)}button.red{background:var(--red)}button.green{background:var(--green)}
+button:disabled{opacity:.5;cursor:not-allowed}
+select{font:inherit;padding:6px;border-radius:8px;border:1px solid var(--line)}
+.chip{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--tint);color:var(--navy)}
+.chip.COMMITTED{background:var(--greent);color:var(--green)}.chip.PENDING_APPROVAL,.chip.CANCELLED,.chip.DRAFT{background:var(--redt);color:var(--red)}
+.chip.sim{background:#fff3cd;color:#7a5b00}.muted{color:var(--muted);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px 6px;border-bottom:1px solid #eef0f5;text-align:left;vertical-align:top}

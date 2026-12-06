@@ -1,0 +1,71 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VaaniKhata owner dashboard</title><link rel="stylesheet" href="/static/common.css">
+<style>
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));margin-top:14px}
+.kpis{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.kpi{background:var(--tint);border-radius:10px;padding:10px}.kpi b{display:block;font-size:22px;color:var(--blue)}.kpi span{font-size:12px;color:var(--muted)}
+.ev{font-size:13px;padding:5px 0;border-bottom:1px solid #eef0f5;display:flex;gap:8px}.ev time{color:var(--muted);min-width:62px}
+.bubble{background:#dcf8c6;border-radius:10px 10px 10px 2px;padding:8px 10px;margin:6px 0;font-size:13px;max-width:92%}
+.bubble small{display:block;color:#4a5a4a;margin-top:4px}
+.appr{border:1px solid var(--red);background:var(--redt);border-radius:10px;padding:10px;margin-bottom:8px}
+</style></head><body>
+<header><h1>VaaniKhata · Owner dashboard</h1><div><input id="pinbox" type="password" placeholder="Owner PIN" autocomplete="off" style="width:110px;padding:6px 8px;border-radius:8px;border:1px solid #cfd5e3;margin-right:6px"> <a href="/">Shop screen</a><button class="ghost" id="reset">Reset demo data</button></div></header>
+<main>
+<div class="card"><h2>Measured results <span class="muted" id="mnote"></span></h2><div class="kpis" id="kpis"></div></div>
+<div class="grid">
+ <div class="card"><h2>Owner approvals</h2><div id="appr"></div></div>
+ <div class="card"><h2>Action timeline</h2><div id="events" style="max-height:340px;overflow:auto"></div></div>
+ <div class="card"><h2>Reminder log (WhatsApp-style, not sent)</h2><div id="rem"></div></div>
+ <div class="card"><h2>Backend data: transactions</h2><div id="txns"></div></div>
+ <div class="card"><h2>Backend data: customers and stock</h2><div id="cust"></div><div id="stock" style="margin-top:10px"></div></div>
+ <div class="card"><h2>Test attempts <a href="#" id="csv" class="muted">download CSV</a></h2><div id="att"></div></div>
+</div></main>
+<script>
+const $=id=>document.getElementById(id);const f=(v,u)=>v==null?'–':(+v).toFixed(2)+(u||'');const pc=v=>v==null?'–':Math.round(v*100)+'%';
+const t=ts=>new Date(ts*1000).toLocaleTimeString('en-GB');
+// Rebuild a panel only when its content changed. Re-rendering every second replaced the Approve/Decline buttons
+// between mouse-down and mouse-up, so clicks were lost.
+(function(){const d=Object.getOwnPropertyDescriptor(Element.prototype,'innerHTML');
+ ['appr','events','rem','txns','cust','stock'].forEach(id=>{const el=document.getElementById(id);if(!el)return;let last;
+  Object.defineProperty(el,'innerHTML',{get(){return d.get.call(this)},set(v){if(v!==last){last=v;d.set.call(this,v)}}})})})();
+function pin(){const b=document.getElementById('pinbox');sessionStorage.removeItem('pin');return (b&&b.value)||''}
+function needPin(){const b=document.getElementById('pinbox');if(b){b.focus();b.style.outline='2px solid #d93025'}return {ok:false,error:'pin_missing'}}
+async function post(u,b,method){if(!pin())return needPin();const r=await fetch(u,{method:method||'POST',headers:{'Content-Type':'application/json','X-Owner-Pin':pin()},body:JSON.stringify(b||{})});
+ if(r.status===401){sessionStorage.removeItem('pin');const bx=document.getElementById('pinbox');if(bx){bx.value='';bx.focus();bx.style.outline='2px solid #d93025'}return {ok:false,error:'wrong_pin'}}return r.json()}
+async function setResult(id,v){const r=await post('/api/attempts/'+id,{result:v},'PATCH');if(r&&r.error==='pin_missing')alert('Type the owner PIN in the box at the top right, then choose the result again.');tick()}
+async function setNote(id,v){await post('/api/attempts/'+id,{result_note:v},'PATCH')}
+$('reset').onclick=async()=>{if(confirm('Reset all demo data and attempts?')){await post('/api/reset');tick()}};
+const dmy=d=>d?new Date(d+'T00:00:00').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'–';
+function esc(s){return String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}
+let badPin=null,lockedUntil=0;
+function lockMsg(t){['kpis'].forEach(id=>{const e=document.getElementById(id);if(e)e.innerHTML='<div class="muted">'+t+'</div>'});const mn=document.getElementById('mnote');if(mn)mn.textContent=''}
+async function tick(){
+ const p=pin();
+ if(!p){lockMsg('Type the owner PIN in the box at the top right to see the dashboard.');return}
+ if(p===badPin||Date.now()<lockedUntil){return}
+ const resp=await fetch('/api/state',{headers:{'X-Owner-Pin':p}});
+ if(resp.status===401){badPin=p;lockMsg('Wrong owner PIN. Type it again in the box at the top right.');return}
+ if(resp.status===429){lockedUntil=Date.now()+60000;lockMsg('Too many wrong PINs. Wait a minute, then type the PIN again.');return}
+ const s=await resp.json();const m=s.metrics;
+ if(m.n===0){$('mnote').textContent='· no measured attempts yet (simulated runs are excluded)';$('kpis').innerHTML='<div class="muted">Run real voice attempts or log them to see p50 and p95 latency, success, automation and exception rates here.</div>'}
+ else{$('mnote').textContent=`· ${m.n} attempts`;const k=(a,b)=>`<div class="kpi"><b>${a}</b><span>${b}</span></div>`;
+  $('kpis').innerHTML=k(f(m.first_audio_p50,' s')+' / '+f(m.first_audio_p95,' s'),'First audio p50 / p95')+k(f(m.full_p50,' s')+' / '+f(m.full_p95,' s'),'Full transaction p50 / p95')+k(pc(m.success_rate),'Successful transactions')+k(pc(m.automation_rate),'Automation rate')+k(pc(m.exception_rate),'Exception rate (needed owner approval, a clarification or recovery)')+k(pc(m.verified_accuracy)+(m.n_labelled?` (n=${m.n_labelled})`:''),'Verified accuracy (entry matched what was said)')+k(pc(m.readback_fidelity)+(m.n_readback?` (n=${m.n_readback})`:''),'Read-back fidelity (amount said in digits matched backend; amounts said in words are not judged)')+k(m.cost_avg_inr==null?'–':'₹'+m.cost_avg_inr.toFixed(2),'Avg cost per attempt (est.)')}
+ $('appr').innerHTML=s.approvals.length?s.approvals.map(a=>`<div class="appr"><b>${esc(a.cname)}</b>: ${a.qty} ${esc(a.unit)} ${esc(a.iname)}, ₹${a.amount}<br><span class="muted">Balance ₹${a.balance} of limit ₹${a.credit_limit}. Requested ${t(a.requested_at)}</span><br><br><button class="green" onclick="dec('${a.txn_id}',true)">Approve</button> <button class="red" onclick="dec('${a.txn_id}',false)">Decline</button></div>`).join(''):'<span class="muted">No pending approvals.</span>';
+ $('events').innerHTML=s.events.map(e=>`<div class="ev"><time>${t(e.ts)}</time><div><b>${esc(e.type.replace(/_/g,' '))}</b> <span class="muted">${esc(e.actor)} ${esc(e.txn_id||'')}</span>${e.simulated?' <span class="chip sim">SIM</span>':''}<br><span class="muted">${esc(e.detail)}</span></div></div>`).join('')||'<span class="muted">No actions yet.</span>';
+ $('rem').innerHTML=s.reminders.map(r=>`<div class="bubble">${esc(r.message)}<small>${esc(r.cname)} · due ${dmy(r.due_date)} · <b>${r.status}</b>, not sent</small></div>`).join('')||'<span class="muted">Reminders appear here after a transaction commits.</span>';
+ $('txns').innerHTML='<table>'+s.transactions.map(x=>`<tr><td>${x.id}${x.simulated?' <span class="chip sim">SIM</span>':''}</td><td>${esc(x.cname)}<br><span class="muted">${x.kind==='PAYMENT'?'payment received':x.qty+' '+esc(x.unit)+' '+esc(x.iname)+(x.kind==='CASH_SALE'?' (paid now)':'')}, ₹${x.amount}</span></td><td><span class="chip ${x.state}">${x.state}</span>${x.state==='COMMITTED'?` <button class="ghost" onclick="und('${x.id}')">Undo</button>`:''}</td></tr>`).join('')+'</table>';
+ $('cust').innerHTML='<table><tr><th>Customer</th><th>Balance</th><th>Limit</th></tr>'+s.customers.map(c=>`<tr><td>${esc(c.name)}</td><td>₹${c.balance}</td><td>₹${c.credit_limit}</td></tr>`).join('')+'</table>';
+ $('stock').innerHTML='<table><tr><th>Item</th><th>Stock</th><th>Price</th></tr>'+s.stock.map(c=>`<tr><td>${esc(c.name)}</td><td>${c.stock} ${esc(c.unit)}</td><td>₹${c.price}</td></tr>`).join('')+'</table>';
+ if(!(document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#att')))$('att').innerHTML=s.attempts.length?'<table><tr><th>#</th><th>Lang / noise</th><th>Scenario</th><th>First audio</th><th>Full</th><th>Outcome</th><th>Result</th></tr>'+s.attempts.map(a=>`<tr><td>${a.test_no??'–'}</td><td>${esc(a.language)} / ${esc(a.noise)}</td><td>${esc(a.scenario||'–')}</td><td>${f(a.first_audio_s,' s')}</td><td>${f(a.full_s,' s')}</td><td>${esc(a.outcome)}${a.readback_ok===0?' <span class="chip">readback?</span>':''}</td><td><select onchange="setResult(${a.id},this.value)"><option value="">not marked</option><option ${a.result==='OK'?'selected':''}>OK</option><option ${a.result==='WRONG'?'selected':''}>WRONG</option></select></td></tr>`).join('')+'</table>':'<span class="muted">None yet.</span>';
+}
+async function dec(id,a){const r=await post('/api/approvals/'+id,{approve:a});
+ if(r&&r.ok===false&&r.error==='not_pending')alert('This request is no longer pending (it may have expired after 5 minutes or already been decided). Refreshing.');
+ else if(r&&r.error==='pin_missing')alert('Type the owner PIN in the box at the top right (default 1234), then click again.');
+ else if(r&&r.error==='wrong_pin')alert('Wrong owner PIN. Type it in the box at the top right and click again.');tick()}
+async function und(id){await post('/api/undo/'+id);tick()}
+document.getElementById('csv').onclick=async e=>{e.preventDefault();const p=pin();if(!p){alert('Type the owner PIN in the box first.');return}
+ const r=await fetch('/api/attempts.csv',{headers:{'X-Owner-Pin':p}});if(!r.ok){alert('PIN not accepted.');return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download='attempts.csv';a.click()};
+document.getElementById('pinbox').addEventListener('input',()=>{badPin=null;tick()});
+tick();setInterval(tick,1000);
+</script></body></html>
